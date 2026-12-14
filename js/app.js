@@ -58,7 +58,7 @@
 
   /* ---------- data ---------- */
   var storageOk = true;
-  function emptyData() { return { v: 1, months: {}, debts: [] }; }
+  function emptyData() { return { v: 2, months: {}, debts: [], noTouch: { goal: 0, withdrawals: [] } }; }
   function defaultItems() {
     return DEFAULT_ITEMS.map(function (p, i) { return { id: 'def-' + i, name: p[0], group: p[1], planned: 0 }; });
   }
@@ -77,8 +77,13 @@
       var itemIds = {}; items.forEach(function (i) { itemIds[i.id] = 1; });
       out.months[k] = {
         opening: (m.opening == null || m.opening === '' || !isFinite(parseFloat(m.opening))) ? null : numIn(m.opening),
-        savings: Math.max(0, numIn(m.savings)),
+        savings: 0,
         items: items,
+        ntPlanned: Math.max(0, numIn(m.ntPlanned)),
+        deposits: arr(m.deposits).map(function (x) {
+          var dt = validDate(String(x && x.date)) ? x.date : k + '-01';
+          return { id: id(x), date: dt, note: String((x && x.note) || '').slice(0, 120), amount: Math.max(0, numIn(x && x.amount)) };
+        }),
         income: arr(m.income).map(function (x) {
           var dt = validDate(String(x && x.date)) ? x.date : k + '-01';
           return { id: id(x), date: dt, desc: String((x && x.desc) || 'Income').slice(0, 120), amount: Math.max(0, numIn(x && x.amount)) };
@@ -88,7 +93,17 @@
           return { id: id(x), date: dt, desc: String((x && x.desc) || '').slice(0, 120), itemId: (x && x.itemId != null && itemIds[String(x.itemId)]) ? String(x.itemId) : null, amount: Math.max(0, numIn(x && x.amount)) };
         })
       };
+      var legacy = Math.max(0, numIn(m.savings));
+      if (legacy > 0) out.months[k].deposits.push({ id: uid(), date: k + '-01', note: 'Savings moved from earlier version', amount: legacy });
     });
+    var nt = (d.noTouch && typeof d.noTouch === 'object') ? d.noTouch : {};
+    out.noTouch = {
+      goal: Math.max(0, numIn(nt.goal)),
+      withdrawals: arr(nt.withdrawals).map(function (x) {
+        var dt = validDate(String(x && x.date)) ? x.date : todayStr();
+        return { id: (x && x.id != null) ? String(x.id) : uid(), date: dt, amount: Math.max(0, numIn(x && x.amount)), reason: String((x && x.reason) || '').slice(0, 200) };
+      }).filter(function (w) { return w.amount > 0; })
+    };
     out.debts = arr(d.debts).map(function (x) {
       return { id: (x && x.id != null) ? String(x.id) : uid(), name: String((x && x.name) || 'Debt').slice(0, 80), needed: Math.max(0, numIn(x && x.needed)), min: Math.max(0, numIn(x && x.min)), paid: Math.max(0, numIn(x && x.paid)) };
     });
@@ -107,11 +122,11 @@
     catch (e) { storageOk = false; toast('Could not save: browser storage is blocked or full.'); }
   }
   function ensureMonth(key) {
-    if (!data.months[key]) data.months[key] = { opening: null, savings: 0, items: defaultItems(), income: [], expenses: [] };
+    if (!data.months[key]) data.months[key] = { opening: null, savings: 0, items: defaultItems(), income: [], expenses: [], ntPlanned: 0, deposits: [] };
     return data.months[key];
   }
   function getMonth(key) {
-    return data.months[key] || { opening: null, savings: 0, items: defaultItems(), income: [], expenses: [], virtual: true };
+    return data.months[key] || { opening: null, savings: 0, items: defaultItems(), income: [], expenses: [], ntPlanned: 0, deposits: [], virtual: true };
   }
   function monthKeys() { return Object.keys(data.months).sort(); }
   function prevKey(key) {
@@ -124,6 +139,19 @@
     var p = prevKey(key);
     return p ? calc(p).balanceForward : 0;
   }
+  function ntOf(key) {
+    var out = { deposits: 0, withdrawals: 0 };
+    var m = data.months[key];
+    if (m) out.deposits = sum(arr(m.deposits), function (x) { return x.amount; });
+    out.withdrawals = sum(arr(data.noTouch.withdrawals).filter(function (w) { return w.date.slice(0, 7) === key; }), function (w) { return w.amount; });
+    out.net = r2(out.deposits - out.withdrawals);
+    return out;
+  }
+  function lockedTotal() {
+    var dep = 0;
+    monthKeys().forEach(function (k) { dep += sum(arr(data.months[k].deposits), function (x) { return x.amount; }); });
+    return r2(dep - sum(arr(data.noTouch.withdrawals), function (w) { return w.amount; }));
+  }
   function calc(key) {
     var m = getMonth(key), by = {}, ids = {};
     m.items.forEach(function (i) { ids[i.id] = 1; });
@@ -132,13 +160,17 @@
     Object.keys(by).forEach(function (k) { if (!ids[k]) unc = r2(unc + by[k]); });
     var totalExp = sum(m.expenses, function (e) { return e.amount; });
     var totalInc = sum(m.income, function (e) { return e.amount; });
-    var opening = openingFor(key);
+    var opening = openingFor(key), nt = ntOf(key);
     return {
       by: by, uncategorized: unc,
       planned: sum(m.items, function (i) { return i.planned; }),
       expenses: totalExp, income: totalInc, opening: opening,
-      difference: r2(totalInc - totalExp), savings: m.savings,
-      balanceForward: r2(opening + totalInc - totalExp - m.savings),
+      difference: r2(totalInc - totalExp), savings: nt.net,
+      noTouch: nt.net, deposits: nt.deposits, withdrawals: nt.withdrawals, ntPlanned: m.ntPlanned || 0,
+      available: r2(totalInc - nt.net - totalExp),
+      overAvailable: totalExp > r2(totalInc - nt.net) + 0.004,
+      allowance: r2(totalInc - nt.net),
+      balanceForward: r2(opening + totalInc - totalExp - nt.net),
       autoOpening: m.opening == null
     };
   }
@@ -225,12 +257,61 @@
     return o;
   }
 
+  var LOCK = '\uD83D\uDD12';
+  function lockedCard(compact) {
+    var t = lockedTotal(), goal = data.noTouch.goal || 0, h = '';
+    var pct = goal > 0 ? Math.max(0, Math.min(100, t / goal * 100)) : 0;
+    h += '<div class="card lock-card" id="lockCard"><div class="lock-head"><span class="lock-ico" aria-hidden="true">' + LOCK + '</span><div><div class="lock-k">No-Touch Savings &middot; locked, all months</div>' +
+      '<div class="lock-v" id="lockedTotal">' + peso(t) + '</div></div></div>';
+    if (goal > 0) {
+      h += '<div class="bar goal"><span style="width:' + pct.toFixed(1) + '%"></span></div>' +
+        '<div class="meta"><span>Goal ' + peso(goal) + '</span><span id="goalPct">' + pct.toFixed(0) + '%' + (t >= goal ? ' &middot; reached!' : ' &middot; ' + peso(goal - t) + ' to go') + '</span></div>';
+    }
+    h += '<div class="row-actions lock-actions"><button type="button" class="btn small" data-act="nt-goal">' + (goal > 0 ? 'Change goal' : 'Set savings goal') + '</button>' +
+      '<button type="button" class="btn small" data-act="nt-details">' + (compact ? 'Details &amp; history' : 'Deposits &amp; history') + '</button></div></div>';
+    return h;
+  }
+  function availBlock(c, key) {
+    var h = '<div class="card avail-card"><div class="kv"><div class="l">Available to spend<small>Income - no-touch deposits - expenses' + (c.withdrawals ? ' (+ emergency withdrawals)' : '') + '</small></div>' +
+      '<div class="r ' + (c.available >= 0 ? 'good' : 'bad') + '" id="availSpend">' + peso(c.available) + '</div></div></div>';
+    if (c.overAvailable) {
+      h += '<div class="banner danger" id="dipWarn" role="alert">&#9888; Expenses of ' + peso(c.expenses) + ' are more than the ' + peso(c.allowance) + ' available after No-Touch Savings in ' + esc(monthLabel(key)) + '. You would be dipping into savings.</div>';
+    }
+    return h;
+  }
+  function ntMonthCard(key) {
+    var m = getMonth(key), c = calc(key), h = '';
+    var planned = c.ntPlanned, left = r2(planned - c.deposits);
+    h += '<div class="section-title">No-Touch Savings &middot; ' + esc(monthLabel(key)) + '</div><div class="card" id="ntMonth">' +
+      '<div class="kv"><div class="l">Planned deposit</div><div class="r"><span id="ntPlanned">' + peso(planned) + '</span><button type="button" class="btn small" data-act="nt-plan">Edit</button></div></div>' +
+      '<div class="kv"><div class="l">Actual deposits</div><div class="r good" id="ntDeposits">' + peso(c.deposits) + '</div></div>' +
+      (c.withdrawals ? '<div class="kv"><div class="l bad">Emergency withdrawals</div><div class="r bad" id="ntWithdrawn">-' + peso(c.withdrawals) + '</div></div>' : '') +
+      '<div class="meta"><span>' + (planned > 0 ? (left > 0.004 ? peso(left) + ' left to deposit' : 'Planned deposit reached') : 'No planned deposit yet') + '</span></div>' +
+      (planned > 0 ? '<div class="bar"><span style="width:' + Math.min(100, c.deposits / planned * 100).toFixed(1) + '%"></span></div>' : '');
+    var deps = arr(m.deposits).slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    var wds = arr(data.noTouch.withdrawals).filter(function (w) { return w.date.slice(0, 7) === key; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    h += '<div class="row-actions" style="margin-top:10px"><button type="button" class="btn primary small" data-act="nt-add">+ Add deposit</button></div>';
+    if (!deps.length) h += '<div class="empty">No deposits this month.</div>';
+    deps.forEach(function (d) {
+      h += '<div class="nt-row"><div><div class="item-name">' + peso(d.amount) + '</div><div class="desc">' + esc(dayLabel(d.date)) + (d.note ? ' &middot; ' + esc(d.note) : '') + '</div></div>' +
+        '<div class="nt-actions"><button type="button" class="btn small" data-act="nt-edit" data-id="' + esc(d.id) + '">Edit</button><button type="button" class="btn small danger" data-act="nt-del" data-id="' + esc(d.id) + '">Delete</button></div></div>';
+    });
+    wds.forEach(function (w) {
+      h += '<div class="nt-row withdrawal"><div><div class="item-name bad">Emergency withdrawal -' + peso(w.amount) + '</div><div class="desc">' + esc(dayLabel(w.date)) + ' &middot; ' + esc(w.reason) + '</div></div>' +
+        '<div class="nt-actions"><button type="button" class="btn small danger" data-act="wd-del" data-id="' + esc(w.id) + '">Delete</button></div></div>';
+    });
+    h += '<div class="row-actions" style="margin:10px 0 0"><button type="button" class="btn danger wide small" data-act="nt-withdraw">Emergency withdrawal&hellip;</button></div>' +
+      '<p class="legend-note">No-Touch Savings is not a spending category. Money leaves it only through an emergency withdrawal.</p></div>';
+    return h;
+  }
+
   function renderBudget() {
     var key = view.month, m = getMonth(key), c = calc(key), h = '';
     if (isEmptyAll()) {
       h += '<div class="card"><h2>Welcome</h2><p class="notes">Set your planned amounts below, then log expenses as you spend. Everything stays on this phone. Want to look around first?</p>' +
         '<button type="button" class="btn primary wide" data-act="sample">Load sample data</button></div>';
     }
+    h += lockedCard(true) + availBlock(c, key);
     var d = r2(c.planned - c.expenses);
     h += '<div class="stats">' + stat('Planned', peso(c.planned)) + stat('Actual', peso(c.expenses)) +
       stat(d >= 0 ? 'Under budget' : 'Over budget', peso(Math.abs(d)), d >= 0 ? 'good' : 'bad') + '</div>';
@@ -250,6 +331,7 @@
         '<button type="button" class="btn small danger" data-act="del-item" data-id="' + esc(it.id) + '">Delete</button>' +
         '<button type="button" class="btn small" data-act="add-exp-for" data-id="' + esc(it.id) + '">+ Expense</button></div></div>';
     });
+    h += ntMonthCard(key);
     if (c.uncategorized > 0) {
       h += '<div class="item"><div class="item-top"><div><div class="item-name">Uncategorized</div><span class="chip">Other</span></div><div class="amt bad">' + peso(c.uncategorized) + '</div></div>' +
         '<div class="meta"><span>Expenses without a budget item. Edit them in Expenses.</span></div></div>';
@@ -280,6 +362,8 @@
     }).join('') + '</select></div>';
     h += '<div class="stats two">' + stat(view.filter ? 'Filtered total' : 'Total expenses', peso(sum(list, function (e) { return e.amount; }))) + stat('Entries', String(list.length)) + '</div>';
     h += '<div class="row-actions"><button type="button" class="btn primary" data-act="add-expense">+ Add expense</button></div>';
+    var ce = calc(key);
+    if (ce.overAvailable) h += '<div class="banner danger" id="dipWarnExp" role="alert">&#9888; Expenses are more than what is available to spend this month (' + peso(ce.allowance) + ' after No-Touch Savings). You would be dipping into savings.</div>';
     if (!list.length) h += '<div class="empty">No expenses for ' + esc(monthLabel(key)) + (view.filter ? ' in this category' : '') + ' yet.</div>';
     list.forEach(function (e) { h += expRow(e, m); });
     return h;
@@ -312,15 +396,16 @@
   }
   function renderAnalysis() {
     var key = view.month, m = getMonth(key), c = calc(key), h = '';
+    h += lockedCard(false) + availBlock(c, key);
     h += '<div class="card"><h2>Summary &middot; ' + esc(monthLabel(key)) + '</h2>' +
       '<div class="kv"><div class="l">Opening balance<small>' + (c.autoOpening ? 'Auto: previous month balance forward' : 'Set by you') + '</small></div>' +
       '<div class="r"><span id="sumOpening">' + peso(c.opening) + '</span><button type="button" class="btn small" data-act="edit-opening">Edit</button>' +
       (c.autoOpening ? '' : '<button type="button" class="btn small" data-act="auto-opening">Auto</button>') + '</div></div>' +
       '<div class="kv"><div class="l">Total income</div><div class="r good" id="sumIncome">' + peso(c.income) + '</div></div>' +
       '<div class="kv"><div class="l">Total expenses</div><div class="r bad" id="sumExpenses">' + peso(c.expenses) + '</div></div>' +
-      '<div class="kv"><div class="l">Difference<small>Income minus expenses</small></div><div class="r ' + (c.difference >= 0 ? 'good' : 'bad') + '" id="sumDiff">' + peso(c.difference) + '</div></div>' +
-      '<div class="kv"><div class="l">Total savings</div><div class="r"><span id="sumSavings">' + peso(c.savings) + '</span><button type="button" class="btn small" data-act="edit-savings">Edit</button></div></div>' +
-      '<div class="kv total"><div class="l">Balance forward<small>Opening + income - expenses - savings</small></div><div class="r ' + (c.balanceForward >= 0 ? 'good' : 'bad') + '" id="sumBalance">' + peso(c.balanceForward) + '</div></div></div>';
+      '<div class="kv"><div class="l">No-Touch Savings<small>' + LOCK + ' Locked deposits this month' + (c.withdrawals ? ', minus emergency withdrawals' : '') + '</small></div><div class="r"><span id="sumSavings">' + peso(c.noTouch) + '</span><button type="button" class="btn small" data-act="nt-details">Manage</button></div></div>' +
+      '<div class="kv"><div class="l">Difference<small>Income minus No-Touch Savings minus expenses</small></div><div class="r ' + (c.available >= 0 ? 'good' : 'bad') + '" id="sumDiff">' + peso(c.available) + '</div></div>' +
+      '<div class="kv total"><div class="l">Balance forward<small>Opening + income - No-Touch Savings - expenses</small></div><div class="r ' + (c.balanceForward >= 0 ? 'good' : 'bad') + '" id="sumBalance">' + peso(c.balanceForward) + '</div></div></div>';
 
     h += '<div class="section-title">Income</div><div class="row-actions"><button type="button" class="btn primary" data-act="add-income">+ Add income</button></div>';
     if (!m.income.length) h += '<div class="empty">No income entries for this month.</div>';
@@ -492,6 +577,57 @@
     });
   }
 
+  function depositSheet(id) {
+    var key = view.month, d = id ? arr(getMonth(key).deposits).filter(function (x) { return x.id === id; })[0] : null;
+    var today = todayStr(), defDate = today.slice(0, 7) === key ? today : key + '-01';
+    openSheet({
+      title: d ? 'Edit deposit' : 'Add No-Touch deposit', saveLabel: d ? 'Save' : 'Add',
+      intro: 'Money moved into No-Touch Savings. It is locked and not available to spend.',
+      fields: [
+        { id: 'date', label: 'Date', type: 'date', value: d ? d.date : defDate, min: key + '-01', max: key + '-' + pad2(daysIn(key)) },
+        { id: 'note', label: 'Note', type: 'text', value: d ? d.note : '', placeholder: 'e.g. Payday savings', max: 120 },
+        { id: 'amount', label: 'Amount (PHP)', type: 'money', value: d ? String(d.amount) : '' }
+      ],
+      onSave: function (v) {
+        if (!validDate(v.date)) return 'Please choose a date.';
+        if (v.date.slice(0, 7) !== key) return 'Pick a date in ' + monthLabel(key) + '.';
+        var amt = parseMoney(v.amount); if (amt == null || amt <= 0) return 'Enter an amount greater than 0.';
+        var m = ensureMonth(key); if (!m.deposits) m.deposits = [];
+        if (d) { var t = m.deposits.filter(function (x) { return x.id === id; })[0]; t.date = v.date; t.note = v.note.trim(); t.amount = amt; }
+        else m.deposits.push({ id: uid(), date: v.date, note: v.note.trim(), amount: amt });
+        save(); render(true); toast(d ? 'Deposit updated' : 'Deposit locked in');
+      }
+    });
+  }
+  function withdrawDialog() {
+    var key = view.month, locked = lockedTotal();
+    var today = todayStr(), defDate = today.slice(0, 7) === key ? today : key + '-01';
+    var w = document.createElement('div');
+    w.className = 'dialog-wrap'; w.id = 'wdWrap';
+    w.innerHTML = '<div class="dialog wd-dialog" role="alertdialog" aria-modal="true" aria-label="Emergency withdrawal"><h2 class="bad">Emergency withdrawal</h2>' +
+      '<p>This takes money out of No-Touch Savings (' + peso(locked) + ' locked). Use it only for a real emergency. It is recorded in the history and shown in red.</p>' +
+      '<div class="field"><label for="wd_date">Date</label><input id="wd_date" type="date" value="' + defDate + '" min="' + key + '-01" max="' + key + '-' + pad2(daysIn(key)) + '" /></div>' +
+      '<div class="field"><label for="wd_amount">Amount (PHP)</label><input id="wd_amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" /></div>' +
+      '<div class="field"><label for="wd_reason">Reason (required)</label><input id="wd_reason" type="text" maxlength="200" autocomplete="off" placeholder="e.g. Hospital bill" /></div>' +
+      '<div class="field"><label for="wd_confirm">Type WITHDRAW to confirm</label><input id="wd_confirm" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" /></div>' +
+      '<p class="form-error" id="wdError" role="alert"></p>' +
+      '<div class="btns"><button type="button" class="btn" data-wd="no">Cancel</button><button type="button" class="btn danger" data-wd="yes" id="wdGo">Withdraw</button></div></div>';
+    document.body.appendChild(w);
+    w.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-wd]');
+      if (!b) return;
+      if (b.getAttribute('data-wd') === 'no') { w.remove(); return; }
+      var err = $('#wdError', w), dt = $('#wd_date', w).value, amt = parseMoney($('#wd_amount', w).value), reason = $('#wd_reason', w).value.trim(), conf = $('#wd_confirm', w).value.trim();
+      if (!validDate(dt) || dt.slice(0, 7) !== key) { err.textContent = 'Pick a date in ' + monthLabel(key) + '.'; return; }
+      if (amt == null || amt <= 0) { err.textContent = 'Enter an amount greater than 0.'; return; }
+      if (amt > locked + 0.004) { err.textContent = 'Only ' + peso(locked) + ' is locked. Enter that amount or less.'; return; }
+      if (!reason) { err.textContent = 'Please write a reason.'; return; }
+      if (conf !== 'WITHDRAW') { err.textContent = 'Type WITHDRAW (capital letters) to confirm.'; return; }
+      data.noTouch.withdrawals.push({ id: uid(), date: dt, amount: amt, reason: reason });
+      w.remove(); save(); render(true); toast('Emergency withdrawal recorded');
+    });
+  }
+
   /* ---------- sample data, copy month ---------- */
   function loadSample() {
     var cur = todayStr().slice(0, 7), months = {};
@@ -510,16 +646,17 @@
       ];
       var maxDay = mi === 2 ? Math.max(1, +todayStr().slice(8, 10)) : 31;
       months[key] = {
-        opening: mi === 0 ? 8000 : null, savings: 3000 + mi * 500, items: items,
+        opening: mi === 0 ? 8000 : null, savings: 0, items: items, ntPlanned: 3000 + mi * 500,
+        deposits: [{ id: uid(), date: dt(16), note: 'Payday savings', amount: 3000 + mi * 500 }],
         income: [{ id: uid(), date: dt(1), desc: 'Salary (1st half)', amount: 25000 }, { id: uid(), date: dt(16), desc: 'Salary (2nd half)', amount: 25000 }].concat(mi === 1 ? [{ id: uid(), date: dt(12), desc: 'Freelance project', amount: 5000 }] : []),
         expenses: spend.filter(function (s) { return s[0] <= maxDay; }).map(function (s) { return { id: uid(), date: dt(s[0]), desc: s[1], itemId: items[s[2]].id, amount: s[3] }; })
       };
     });
-    data = { v: 1, months: months, debts: [
+    data = { v: 2, months: months, debts: [
       { id: uid(), name: 'Personal loan (bank)', needed: 60000, min: 4000, paid: 12000 },
       { id: uid(), name: 'Credit card (BDO)', needed: 25000, min: 2500, paid: 5000 },
       { id: uid(), name: 'Appliance installment', needed: 18000, min: 1500, paid: 0 }
-    ] };
+    ], noTouch: { goal: 50000, withdrawals: [] } };
     view.month = cur; view.filter = '';
     save(); render(); toast('Sample data loaded');
   }
@@ -534,6 +671,7 @@
       dst.expenses.forEach(function (e) { e.itemId = (e.itemId && oldById[e.itemId] && nameMap[oldById[e.itemId]]) || null; });
       var dim = daysIn(key);
       dst.income = src.income.map(function (e) { return { id: uid(), date: key + '-' + pad2(Math.min(+e.date.slice(8, 10), dim)), desc: e.desc, amount: e.amount }; });
+      dst.ntPlanned = src.ntPlanned || 0;
       view.filter = '';
       save(); render(true); toast('Copied from ' + monthShort(pk));
     }
@@ -561,7 +699,12 @@
     var key = view.month, m = getMonth(key), c = calc(key), rows = [];
     rows.push(['Monthly Budget Review', monthLabel(key), 'PHP']); rows.push([]);
     rows.push(['SUMMARY']); rows.push(['Opening balance', c.opening]); rows.push(['Total income', c.income]); rows.push(['Total expenses', c.expenses]);
-    rows.push(['Difference', c.difference]); rows.push(['Total savings', c.savings]); rows.push(['Balance forward', c.balanceForward]); rows.push([]);
+    rows.push(['No-Touch Savings (locked this month)', c.noTouch]); rows.push(['No-Touch deposits', c.deposits]);
+    if (c.withdrawals) rows.push(['Emergency withdrawals', c.withdrawals]);
+    rows.push(['Difference', c.available]); rows.push(['Available to spend', c.available]); rows.push(['Balance forward', c.balanceForward]);
+    rows.push(['No-Touch Savings locked (all months)', lockedTotal()]); rows.push([]);
+    rows.push(['NO-TOUCH DEPOSITS']); rows.push(['Date', 'Note', 'Amount']);
+    arr(m.deposits).forEach(function (x) { rows.push([x.date, x.note, x.amount]); }); rows.push([]);
     rows.push(['MONTHLY BUDGET']); rows.push(['Item', 'Group', 'Planned', 'Actual', 'Planned minus actual']);
     m.items.forEach(function (i) { var a = c.by[i.id] || 0; rows.push([i.name, i.group, i.planned, a, r2(i.planned - a)]); });
     if (c.uncategorized) rows.push(['Uncategorized', 'Other', 0, c.uncategorized, r2(-c.uncategorized)]);
@@ -636,9 +779,30 @@
         amountSheet('Opening balance', 'Opening balance (PHP)', calc(key).opening, true, 'Overrides the automatic carry-over from last month. Tap Auto to go back.', function (n) { ensureMonth(key).opening = n; });
         break;
       case 'auto-opening': ensureMonth(key).opening = null; save(); render(true); toast('Opening balance set to automatic'); break;
-      case 'edit-savings':
-        amountSheet('Total savings', 'Savings this month (PHP)', getMonth(key).savings || '', false, 'Money you set aside this month. It is subtracted from the balance forward.', function (n) { ensureMonth(key).savings = n; });
+      case 'nt-plan':
+        amountSheet('Planned No-Touch deposit', 'Planned deposit for ' + monthLabel(key) + ' (PHP)', getMonth(key).ntPlanned || '', false, 'How much you plan to lock away this month.', function (n) { ensureMonth(key).ntPlanned = n; });
         break;
+      case 'nt-add': depositSheet(null); break;
+      case 'nt-edit': depositSheet(id); break;
+      case 'nt-del': {
+        var dep = arr(getMonth(key).deposits).filter(function (x) { return x.id === id; })[0]; if (!dep) break;
+        confirmBox('Delete this deposit?', (dep.note || 'Deposit') + ' - ' + peso(dep.amount) + '. The locked total will go down.', 'Delete', function () {
+          var m = ensureMonth(key); m.deposits = arr(m.deposits).filter(function (x) { return x.id !== id; }); save(); render(true); toast('Deposit deleted');
+        });
+        break;
+      }
+      case 'nt-goal':
+        amountSheet('Savings goal', 'Goal for No-Touch Savings (PHP)', data.noTouch.goal || '', false, 'Optional. Enter 0 to remove the goal.', function (n) { data.noTouch.goal = n; });
+        break;
+      case 'nt-details': view.tab = 'budget'; render(); setTimeout(function () { var el = $('#ntMonth'); if (el) el.scrollIntoView({ block: 'start' }); }, 0); break;
+      case 'nt-withdraw': withdrawDialog(); break;
+      case 'wd-del': {
+        var wd = data.noTouch.withdrawals.filter(function (x) { return x.id === id; })[0]; if (!wd) break;
+        confirmBox('Delete this withdrawal record?', 'The ' + peso(wd.amount) + ' goes back into No-Touch Savings.', 'Delete', function () {
+          data.noTouch.withdrawals = data.noTouch.withdrawals.filter(function (x) { return x.id !== id; }); save(); render(true); toast('Withdrawal record deleted');
+        });
+        break;
+      }
       case 'add-debt': debtSheet(null); break;
       case 'edit-debt': debtSheet(id); break;
       case 'del-debt': {
@@ -703,5 +867,5 @@
         .catch(function () { setOffline('Not available in this browser'); });
     });
   } else setOffline(/^https?:$/.test(location.protocol) ? 'Not available in this browser' : 'Running from a local file');
-  window.__budget = { calc: calc, get data() { return data; } };
+  window.__budget = { calc: calc, locked: lockedTotal, get data() { return data; } };
 })();

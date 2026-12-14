@@ -1,5 +1,5 @@
 /* Monthly Budget Review - offline service worker. Same-origin only, cache-first, versioned. */
-var CACHE = 'budget-review-v1';
+var CACHE = 'budget-review-v2';
 var PRECACHE = [
   './', './index.html', './css/styles.css', './js/app.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',

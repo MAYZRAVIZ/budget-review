@@ -5,6 +5,7 @@ A phone-friendly monthly budget app for the Philippines. Amounts are in pesos (P
 - **Monthly Budget**: planned vs actual per item, with over/under, add/edit/delete items, and a month selector. Each month is its own record, with "Copy from last month".
 - **Expense Tracker**: date, description, category, amount. Add, edit, delete, and filter by category. Actuals in the budget come from these expenses.
 - **Spending Analysis**: totals by group (Housing, Food, Health, Transportation, Personal, Loan, Entertainment) with a bar chart; each item's group can be changed. Summary: opening balance, total income, total expenses, difference, total savings, balance forward.
+- **No-Touch Savings**: money that must not be spent. Each month has a planned and actual deposit, with deposits listed by date and note. A locked total across all months is shown with a lock icon on the Budget and Analysis screens. Available to spend = income - no-touch deposits - expenses, with a warning if expenses go over it. Money can only leave through an Emergency withdrawal, which needs a reason and typing WITHDRAW, and is logged in red. Optional savings goal with a progress bar. The old Total savings amount is merged into No-Touch Savings, so nothing is counted twice.
 - **Debt Tracker**: debt name, amount needed, minimum payment, optional amount paid and remaining, with totals.
 - Export CSV, export/import JSON backup, load sample data.
 
