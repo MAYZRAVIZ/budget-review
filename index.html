@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Budget" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="description" content="Monthly budget review in Philippine pesos. Works fully offline. Your data stays on this device." />
+  <meta name="format-detection" content="telephone=no" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+  <title>Monthly Budget Review</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <h1 id="pageTitle">Monthly Budget</h1>
+      <div class="monthbar" id="monthBar">
+        <button type="button" class="btn icon" data-act="month-prev" aria-label="Previous month">&#8249;</button>
+        <select id="monthSelect" aria-label="Month"></select>
+        <button type="button" class="btn icon" data-act="month-next" aria-label="Next month">&#8250;</button>
+      </div>
+    </header>
+    <main id="view"></main>
+  </div>
+
+  <nav class="tabbar" aria-label="Sections">
+    <div class="tabs">
+      <button type="button" class="tab" data-act="tab" data-tab="budget"><span class="ti">&#9776;</span><span>Budget</span></button>
+      <button type="button" class="tab" data-act="tab" data-tab="expenses"><span class="ti">&#9998;</span><span>Expenses</span></button>
+      <button type="button" class="tab" data-act="tab" data-tab="analysis"><span class="ti">&#9684;</span><span>Analysis</span></button>
+      <button type="button" class="tab" data-act="tab" data-tab="debts"><span class="ti">&#9888;</span><span>Debts</span></button>
+      <button type="button" class="tab" data-act="tab" data-tab="more"><span class="ti">&#8943;</span><span>More</span></button>
+    </div>
+  </nav>
+
+  <div id="sheetRoot"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <input type="file" id="importFile" class="sr-file" accept=".json,application/json" tabindex="-1" aria-hidden="true" />
+  <script src="js/app.js"></script>
+</body>
+</html>
